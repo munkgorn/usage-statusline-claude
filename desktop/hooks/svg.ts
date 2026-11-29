@@ -40,7 +40,7 @@ const base = `
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 `
 
-// Fill levels for the context grid, light to bright: green, then orange from 50%, red from 80%.
+// Fill levels for the meter grid, light to bright: green, then orange from 50%, red from 80%.
 type Ramp = [string, string, string, string]
 const GREEN: Ramp = ['#0e4429', '#006d32', '#26a641', '#39d353']
 const ORANGE: Ramp = ['#5a2a06', '#9a4a0e', '#db6d1c', '#f7963f']
@@ -126,22 +126,25 @@ const levelAt = (i: number) => {
   return v < 35 ? 0 : v < 70 ? 1 : v < 90 ? 2 : 3
 }
 
-const ctxGrid = (pct: number | undefined, x: number, y: number, w: number, isWorking: boolean) => {
+// One row per meter, top to bottom: context, 5h, weekly; each fills by its own percent.
+const meterGrid = (pcts: (number | undefined)[], x: number, y: number, w: number, isWorking: boolean) => {
   const cols = Math.max(4, Math.floor((w + 2) / GRID_STEP))
-  const n = cols * 3
-  const p = Math.max(0, Math.min(100, pct ?? 0))
-  const on = Math.round((n * p) / 100)
-  const ramp = rampOf(p)
   const cells: string[] = []
-  for (let i = 0; i < n; i++) {
-    const cx = x + Math.floor(i / 3) * GRID_STEP
-    const cy = y + (i % 3) * GRID_STEP
-    const isLit = i < on
-    // The leading edge burns brightest, so where the fill stops reads at a glance.
-    const lvl = (i >= on - 6 ? 3 - (levelAt(i) % 2) : levelAt(i)) as 0 | 1 | 2 | 3
-    const tw = isWorking && isLit && levelAt(i * 7) < 2 ? ` class="tw${i % TWINKLE_S.length}"` : ''
-    cells.push(`<rect${tw} x="${cx}" y="${cy}" width="7" height="7" rx="2" fill="${isLit ? ramp[lvl] : 'var(--cell)'}"/>`)
-  }
+  pcts.forEach((pct, row) => {
+    const p = Math.max(0, Math.min(100, pct ?? 0))
+    const on = Math.round((cols * p) / 100)
+    const ramp = rampOf(p)
+    for (let c = 0; c < cols; c++) {
+      const i = row * cols + c
+      const isLit = c < on
+      // The leading edge burns brightest, so where the fill stops reads at a glance.
+      const lvl = (c >= on - 2 ? 3 - (levelAt(i) % 2) : levelAt(i)) as 0 | 1 | 2 | 3
+      const tw = isWorking && isLit && levelAt(i * 7) < 2 ? ` class="tw${i % TWINKLE_S.length}"` : ''
+      cells.push(
+        `<rect${tw} x="${x + c * GRID_STEP}" y="${y + row * GRID_STEP}" width="7" height="7" rx="2" fill="${isLit ? ramp[lvl] : 'var(--cell)'}"/>`,
+      )
+    }
+  })
 
   return cells.join('')
 }
@@ -218,7 +221,7 @@ export const buildBandSvg = (
   let items = withResets(true)
   if (W - 16 - widthOf(items) - gridX - 14 < 60) items = withResets(false)
   const gridW = Math.max(36, W - 16 - widthOf(items) - gridX - 14)
-  parts.push(ctxGrid(ctx, gridX, cy - 12, gridW, isWorking))
+  parts.push(meterGrid([ctx, five?.percentUsed, week?.percentUsed], gridX, cy - 12, gridW, isWorking))
 
   let x = gridX + gridW + 14
   for (const it of items) {
