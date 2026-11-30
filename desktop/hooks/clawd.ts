@@ -1,4 +1,4 @@
-import type { LoopStatus, Place } from '../types'
+import type { Place } from '../types'
 
 // Pixel Claudes drawn as SVG rects on a grid of `u`-pixel squares. Motion is CSS
 // only, so the desktop frame animates them between redraws.
@@ -13,21 +13,6 @@ const FRAME = '#1d222b'
 const CLOUD = '#eef3f9'
 const CLOUD_HI = '#ffffff'
 const CLOUD_LO = '#c3d0df'
-
-// MacBook finishes, one per agent in spawn order: lid, edge, logo.
-const LAPTOPS: Array<[string, string, string]> = [
-  ['#d6d9de', '#a9aeb6', '#b4b8bf'], // Silver
-  ['#7d7e83', '#56575c', '#a7a9ae'], // Space Gray
-  ['#2f2f33', '#1c1c1f', '#6a6a70'], // Space Black
-  ['#2e3442', '#1f2430', '#6c7484'], // Midnight
-  ['#e8dcc6', '#c2b59c', '#cdbfa5'], // Starlight
-  ['#e6d2aa', '#bfa77b', '#cbb68c'], // Gold
-  ['#ebc6bd', '#c49b90', '#d2aca2'], // Rose Gold
-  ['#c3d8e8', '#97b1c4', '#a9c2d4'], // Sky Blue
-  ['#f2f2f0', '#cfcfcb', '#dcdcd8'], // White
-  ['#bbb8b0', '#8f8c84', '#a29f97'], // Titanium
-]
-export const SEATS = LAPTOPS.length
 
 type Mood = 'normal' | 'stress' | 'happy' | 'sad' | 'surprise'
 const MOODS: Mood[] = ['normal', 'stress', 'happy', 'sad', 'surprise']
@@ -117,26 +102,6 @@ export const bandClawd = (place: Place, isWorking: boolean, isHot: boolean, u: n
   return g(isWorking ? 'bob' : '', inner)
 }
 
-// ── Agent Claude: 20×16 cells, holding a laptop in its seat's color ─────────
-
-export const AGENT_W = 20
-export const AGENT_H = 16
-
-export const agentClawd = (seat: number, status: LoopStatus, u: number) => {
-  const isOn = status === 'working'
-  const [lid, edge, logo] = LAPTOPS[((seat % SEATS) + SEATS) % SEATS] ?? LAPTOPS[0]!
-  const body = rects([[4, 5, 12, 8, O], ...[5, 7, 12, 14].map(x => [x, 13, 1, 2, O] as Px)], u)
-  const mood: Mood = status === 'done' ? 'happy' : status === 'failed' || status === 'aborted' ? 'sad' : 'normal'
-  const face = isOn ? moodCycle(7, u) : rects(eyes(mood, 7), u)
-  const glow = isOn ? g('gw', rects([[5, 9, 10, 1, 'rgba(207,230,255,.85)']], u)) : ''
-  const laptop = rects([[4, 10, 12, 4, lid], [4, 13, 12, 1, edge], [3, 14, 14, 1, edge], [9, 11, 2, 2, logo]], u)
-  const hands = isOn
-    ? g('ta', rects([[2, 10, 2, 2, O]], u)) + g('tb', rects([[16, 10, 2, 2, O]], u))
-    : rects([[2, 10, 2, 2, O], [16, 10, 2, 2, O]], u)
-
-  return g(isOn ? 'bob' : '', body + face) + glow + laptop + hands
-}
-
 // ── Motion ──────────────────────────────────────────────────────────────────
 
 const moodDelay = (now: number, i: number) => phase(now + (MOODS.length - i) * MOOD_SLOT_MS, MOOD_MS)
@@ -157,16 +122,4 @@ export const clawdStyle = (u: number, now: number) => `
   @keyframes fl { 0% { transform: translateY(0) } 50% { transform: translateY(-${u}px) } }
   .dr { animation: dr 4.2s steps(1) infinite ${phase(now, 4200)}; }
   @keyframes dr { 0% { transform: translateX(0) } 33% { transform: translateX(-${u}px) } 66% { transform: translateX(-${2 * u}px) } }
-  .gw { animation: gw .56s steps(1) infinite ${phase(now, 560)}; }
-  @keyframes gw { 0% { opacity: .5 } 50% { opacity: 1 } }
-  .ta { animation: ta .56s steps(1) infinite ${phase(now, 560)}; }
-  .tb { animation: ta .56s steps(1) infinite ${phase(now + 280, 560)}; }
-  @keyframes ta { 0% { transform: translateY(0) } 50% { transform: translateY(${u}px) } }
 `
-
-/** Shifts one agent's mood and bob off the others', so they don't move in lockstep. */
-export const agentOffsetStyle = (cls: string, now: number, k: number) => {
-  const t = now + k * 2900
-
-  return `.${cls} .bob { animation-delay: ${phase(t, 3400)}; } ${MOODS.map((_, i) => `.${cls} .md${i} { animation-delay: ${moodDelay(t, i)}; }`).join(' ')}`
-}

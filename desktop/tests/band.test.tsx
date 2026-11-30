@@ -6,20 +6,12 @@ const BAND = {
   component: 'AbovePrompt',
   props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 6, bodyColumns: 120, scroll: SCROLL, view: {} },
 } as const
-const PANE = {
-  plugin: 'agent-activity',
-  component: 'Pane',
-  requestId: 'agents',
-  props: { title: 'Agents', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: SCROLL, view: {} },
-} as const
 
-test('band shows the limits; the agents pane shows only spawned agents, then closes', async ($, on) => {
-  const clock = mock.clock(on)
-  on('agent.spawn', async () => ({ model: 'haiku', agentId: 'a1' }))
+test('band shows the limits on desktop only', async ($, on) => {
+  mock.clock(on)
   on('turn.start', async (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', async () => ({ text: '' }))
   on('session.measure', async (_, e) => ({ changed: e.changed }))
-  on('ui.open', async () => ({ value: { isPlaced: true } }))
   on('ui.render', async ($, e) => {
     const { Box } = $.ui.resolve(e)
 
@@ -51,26 +43,4 @@ test('band shows the limits; the agents pane shows only spawned agents, then clo
     expect(await other.find({ type: 'Svg' })).toBeUndefined()
     await other.unmount()
   }
-
-  await $.agent.spawn({ prompt: 'look around', description: 'Scan repo', subagentType: 'Explore' } as never)
-  await $.turn.start({ text: 'look around', turnId: 't1', agentId: 'a1' })
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const agents = String((await pane.find({ type: 'Svg' }))?.props.source)
-  expect(agents).toContain('Scan repo')
-  expect(agents).toContain('Explore')
-  expect(agents).toContain('thinking')
-  expect(agents).not.toContain('Main')
-  await pane.unmount()
-
-  await $.turn.complete({ answer: 'ok', durationMs: 5, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer' })
-  const done = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const finished = String((await done.find({ type: 'Svg' }))?.props.source)
-  expect(finished).toContain('done · 0 tools')
-  expect(finished).toContain('stroke="#3fb950"')
-  await done.unmount()
-
-  await clock.advance(61_000)
-  const empty = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await empty.find({ type: 'Svg' })).toBeUndefined()
 })

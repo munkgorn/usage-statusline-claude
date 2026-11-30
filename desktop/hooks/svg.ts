@@ -1,5 +1,5 @@
-import type { LimitWindow, Loop, Usage, Workspace } from '../types'
-import { AGENT_H, AGENT_W, BAND_H, agentClawd, agentOffsetStyle, bandClawd, clawdStyle, phase } from './clawd'
+import type { LimitWindow, Usage, Workspace } from '../types'
+import { BAND_H, bandClawd, clawdStyle, phase } from './clawd'
 
 /** Desktop lays a body out in cells of its monospace metric, about 9.2px across. */
 export const CELL_W = 9.2
@@ -32,9 +32,9 @@ const svgDoc = (W: number, H: number, style: string, body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><style>${style}</style>${body}</svg>`
 
 const base = `
-  :root { --text:#1f2328; --sub:#6e7781; --bg:#ffffff; --cell:rgba(0,0,0,.08); --line:#d0d7de; --tile:#f6f8fa; --bub:#eaeef2; }
+  :root { --text:#1f2328; --sub:#6e7781; --bg:#ffffff; --cell:rgba(0,0,0,.08); --line:#d0d7de; }
   @media (prefers-color-scheme: dark) {
-    :root { --text:#e6edf3; --sub:#8b949e; --bg:#0d1117; --cell:rgba(255,255,255,.07); --line:#30363d; --tile:#0d1117; --bub:#262626; }
+    :root { --text:#e6edf3; --sub:#8b949e; --bg:#0d1117; --cell:rgba(255,255,255,.07); --line:#30363d; }
   }
   text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--text); }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
@@ -235,75 +235,4 @@ export const buildBandSvg = (
   }
 
   return { source: svgDoc(W, BAND_PX, bandStyle(now), parts.join('')), width: W, height: BAND_PX }
-}
-
-// ── Agents pane: a card per subagent, a speech cloud over its Claude ────────
-
-const CARD_W = 150
-const CARD_H = 138
-const AU = 3 // agent Claude's pixel size
-
-const paneStyle = (now: number, count: number) => `${base}
-  .bub { fill: #f1f3f6; } .bub.off { fill: var(--bub); }
-  .say { font-size: 11px; fill: #2a2f3a; } .say.off { fill: var(--sub); }
-  .tile { fill: var(--tile); }
-  .name { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; }
-  .type { font-size: 10.5px; fill: var(--sub); }
-  .dot { fill: #2a2f3a; animation: dot 1.2s infinite ${phase(now, 1200)}; }
-  .dot.d2 { animation-delay: ${phase(now - 200, 1200)}; } .dot.d3 { animation-delay: ${phase(now - 400, 1200)}; }
-  @keyframes dot { 0%, 60%, 100% { opacity: .2 } 30% { opacity: 1 } }
-  ${clawdStyle(AU, now)}
-  ${Array.from({ length: count }, (_, i) => agentOffsetStyle(`s${i}`, now, i)).join(' ')}
-`
-
-const said = (l: Loop) => {
-  if (l.status !== 'working') return `${l.status} · ${l.toolCount} tools`
-  const tools = [...new Set(l.running.map(r => r.tool))]
-
-  return tools.length === 0 ? 'thinking' : tools.join(', ')
-}
-
-const badge = (l: Loop, x: number, y: number) => {
-  if (l.status === 'done') {
-    return `<circle cx="${x}" cy="${y}" r="9" fill="var(--bg)"/><circle cx="${x}" cy="${y}" r="7.5" fill="none" stroke="#3fb950" stroke-width="1.6"/><path d="M${x - 3.2} ${y} l2.2 2.2 l4.2 -4.4" fill="none" stroke="#3fb950" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
-  }
-  if (l.status === 'failed' || l.status === 'aborted') {
-    return `<circle cx="${x}" cy="${y}" r="9" fill="var(--bg)"/><circle cx="${x}" cy="${y}" r="7.5" fill="none" stroke="#f85149" stroke-width="1.6"/><path d="M${x - 2.6} ${y - 2.6} l5.2 5.2 M${x + 2.6} ${y - 2.6} l-5.2 5.2" stroke="#f85149" stroke-width="1.6" stroke-linecap="round"/>`
-  }
-  return ''
-}
-
-const card = (l: Loop, k: number, x0: number, y0: number, cw: number) => {
-  const cx = x0 + cw / 2
-  const isOn = l.status === 'working'
-  const off = isOn ? '' : ' off'
-  const text = cut(said(l), Math.max(6, Math.floor((cw - 40) / 6.6)))
-  const bw = Math.min(cw - 6, text.length * 6.6 + 20 + (isOn ? 16 : 0))
-  const bx = cx - bw / 2
-  const dots = isOn
-    ? [0, 1, 2].map(i => `<circle class="dot d${i + 1}" cx="${bx + 10 + text.length * 6.6 + 4 + i * 5}" cy="${y0 + 12}" r="1.6"/>`).join('')
-    : ''
-  const tileY = y0 + 38
-  const spriteW = AGENT_W * AU
-  const spriteH = AGENT_H * AU
-
-  return `
-    <rect class="bub${off}" x="${bx}" y="${y0}" width="${bw}" height="22" rx="11"/>
-    <circle class="bub${off}" cx="${cx}" cy="${y0 + 26}" r="3.5"/><circle class="bub${off}" cx="${cx + 6}" cy="${y0 + 31}" r="2"/>
-    <text class="say${off}" x="${bx + 10}" y="${y0 + 15}">${esc(text)}</text>${dots}
-    <rect class="tile" x="${cx - 38}" y="${tileY}" width="76" height="60" rx="10"/>
-    <g class="s${k}" transform="translate(${cx - spriteW / 2} ${tileY + (60 - spriteH) / 2})">${agentClawd(l.seat, l.status, AU)}</g>
-    ${badge(l, cx + 36, tileY + 2)}
-    <text class="name" x="${cx}" y="${y0 + 114}" text-anchor="middle">${esc(cut(l.label, Math.floor((cw - 8) / 7)))}</text>
-    <text class="type" x="${cx}" y="${y0 + 129}" text-anchor="middle">${esc(cut(l.type, Math.floor((cw - 8) / 6.3)))}</text>`
-}
-
-export const buildAgentsSvg = (loops: Loop[], now: number, width: number): Drawn => {
-  const W = clampWidth(width)
-  const perRow = Math.max(1, Math.floor((W - 8) / CARD_W))
-  const cw = (W - 8) / perRow
-  const body = loops.map((l, i) => card(l, i, 4 + (i % perRow) * cw, 6 + Math.floor(i / perRow) * CARD_H, cw)).join('')
-  const H = Math.max(1, Math.ceil(loops.length / perRow)) * CARD_H + 10
-
-  return { source: svgDoc(W, H, paneStyle(now, loops.length), body), width: W, height: H }
 }

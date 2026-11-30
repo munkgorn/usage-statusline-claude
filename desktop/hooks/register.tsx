@@ -1,20 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
-import type { LimitWindow, Loop, Usage, Workspace } from '../types'
-import { SEATS } from './clawd'
-import { CELL_W, LABEL_LEFT, LABEL_RIGHT, bandLabels, blankFor, buildAgentsSvg, buildBandSvg } from './svg'
+import type { LimitWindow, Usage, Workspace } from '../types'
+import { CELL_W, LABEL_LEFT, LABEL_RIGHT, bandLabels, blankFor, buildBandSvg } from './svg'
 
-const PANE = 'agents'
-const KEEP_FINISHED = 8
-// How long the pane stays after the last agent finishes, unless another spawns.
-const CLOSE_AFTER_MS = 60_000
-
-// The shape tags decline what an earlier version stored, which outlives a reload.
-const loops = atom({ plugin: 'agent-activity', key: 'loops' } as const, {}, { shape: 'loops-2' })
 const usage = atom({ plugin: 'agent-activity', key: 'usage' } as const, null)
 // Bumped once a minute so the reset countdowns redraw while nothing else moves.
 const tick = atom({ plugin: 'agent-activity', key: 'tick' } as const, 0)
+// The shape tag declines what an earlier version stored, which outlives a reload.
 const workspace = atom({ plugin: 'agent-activity', key: 'workspace' } as const, null, { shape: 'workspace-2' })
 
 type Measured = {
@@ -79,58 +72,6 @@ const refreshWorkspace = async ($: EngineInterface) => {
   await update($, workspace, () => ws)
 }
 
-// The next free laptop color: one past the newest agent's, so agents side by side differ.
-const nextSeat = (all: Record<string, Loop>) => {
-  const newest = Object.values(all).sort((a, b) => b.order - a.order)[0]
-
-  return newest === undefined ? 0 : (newest.seat + 1) % SEATS
-}
-
-const patch = (all: Record<string, Loop>, id: string, fn: (one: Loop) => Loop) => {
-  const order = Math.max(-1, ...Object.values(all).map(l => l.order)) + 1
-  const one = all[id] ?? {
-    id,
-    label: id.slice(0, 8),
-    type: 'agent',
-    status: 'idle',
-    running: [],
-    toolCount: 0,
-    order,
-    seat: nextSeat(all),
-  }
-  const next = { ...all, [id]: fn(one) }
-
-  const finished = Object.values(next)
-    .filter(l => l.status !== 'working' && l.status !== 'idle')
-    .sort((a, b) => b.order - a.order)
-  for (const old of finished.slice(KEEP_FINISHED)) delete next[old.id]
-
-  return next
-}
-
-// Only loops an Agent call spawned count: the engine's own forks (compaction,
-// memory) run turns under ids of their own that agent.spawn never named.
-const shownLoops = (all: Record<string, Loop>): Loop[] => {
-  const agents = Object.values(all)
-    .filter(l => l.isSpawned)
-    .sort((a, b) => a.order - b.order)
-
-  return [...agents.filter(l => l.status === 'working'), ...agents.filter(l => l.status !== 'working')]
-}
-
-let closeTimer: { cancel: () => void } | undefined
-
-// Once no agent works, the pane stays a minute, then closes and forgets the
-// finished ones; a new spawn cancels it.
-const scheduleClose = async ($: EngineInterface) => {
-  closeTimer?.cancel()
-  if (shownLoops(await read($, loops)).some(l => l.status === 'working')) return
-  closeTimer = $.clock.after(CLOSE_AFTER_MS, () => {
-    void update($, loops, all => Object.fromEntries(Object.entries(all).filter(([, l]) => l.status === 'working')))
-    void $.ui.close({ id: PANE }).catch(() => undefined)
-  })
-}
-
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
@@ -148,60 +89,10 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('agent.spawn', async ($, e, next) => {
-    const ran = await next(e)
-    if (ran.agentId) {
-      closeTimer?.cancel()
-      const id = ran.agentId
-      await update($, loops, all =>
-        patch(all, id, one => ({
-          ...one,
-          isSpawned: true,
-          label: e.description || one.label,
-          type: e.subagentType || one.type,
-          status: one.status === 'idle' ? 'working' : one.status,
-        })),
-      )
-      void $.ui.open({ id: PANE, title: 'Agents' }).catch(() => undefined)
-    }
-
-    return ran
-  })
-
-  on('turn.start', async ($, e, next) => {
-    if (e.agentId !== undefined) {
-      const id = e.agentId
-      await update($, loops, all => patch(all, id, one => ({ ...one, status: 'working' })))
-    }
-
-    return next(e)
-  })
-
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      void refreshWorkspace($)
-      return next(e)
-    }
-    const id = e.agentId
-    const status = e.reason === 'aborted' ? 'aborted' : e.reason === 'answer' ? 'done' : 'failed'
-    await update($, loops, all => patch(all, id, one => ({ ...one, status, running: [] })))
-    await scheduleClose($)
+    if (e.agentId === undefined) void refreshWorkspace($)
 
     return next(e)
-  })
-
-  on('tool.call', async ($, e, next) => {
-    if (e.agentId === undefined) return next(e)
-    const id = e.agentId
-    const call = { id: e.tool_use_id, tool: e.tool }
-    await update($, loops, all =>
-      patch(all, id, one => ({ ...one, status: 'working', running: [...one.running, call], toolCount: one.toolCount + 1 })),
-    )
-    try {
-      return await next(e)
-    } finally {
-      await update($, loops, all => patch(all, id, one => ({ ...one, running: one.running.filter(r => r.id !== call.id) })))
-    }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -241,16 +132,4 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const shown = shownLoops(await read($, loops))
-    if (e.surface !== 'desktop' || shown.length === 0) {
-      const { Text } = $.ui.resolve(e)
-      return <Text dimColor>{shown.length === 0 ? 'No agents running.' : `${shown.length} agents`}</Text>
-    }
-    const { Svg } = $.ui.resolve(e)
-    const drawn = buildAgentsSvg(shown, await $.clock.now(), e.props.bodyColumns * CELL_W)
-    const working = shown.filter(l => l.status === 'working').length
-
-    return <Svg source={drawn.source} alt={`${working} of ${shown.length} agents working`} width={drawn.width} height={drawn.height} isInteractive />
-  })
 }
