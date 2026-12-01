@@ -1,5 +1,5 @@
-import type { LimitWindow, Usage, Workspace } from '../types'
-import { BAND_H, bandClawd, clawdStyle, phase } from './clawd'
+import type { LimitWindow, Loop, Usage, Workspace } from '../types'
+import { AGENT_H, AGENT_W, BAND_H, agentClawd, agentOffsetStyle, bandClawd, clawdStyle, phase } from './clawd'
 
 /** Desktop lays a body out in cells of its monospace metric, about 9.2px across. */
 export const CELL_W = 9.2
@@ -235,4 +235,74 @@ export const buildBandSvg = (
   }
 
   return { source: svgDoc(W, BAND_PX, bandStyle(now), parts.join('')), width: W, height: BAND_PX }
+}
+
+// ── Agent card: one row per subagent, under the Agent call that spawned it ──
+
+export const AGENT_CARD_W = 440
+const ROW_H = 44
+const ROW_GAP = 6
+const AGU = 2 // agent Claude's pixel size in a card
+
+const cardStyle = (now: number, count: number) => `${base}
+  .card { fill: none; stroke: #e8743b; stroke-width: 1; stroke-dasharray: 4 3; }
+  .card.off { stroke: var(--line); }
+  .name { font-size: 12.5px; font-weight: 700; }
+  .tools { font-size: 12px; fill: #e8743b; }
+  .meta { font-size: 12px; fill: var(--sub); }
+  .dot { fill: #e8743b; animation: dot 1.2s infinite ${phase(now, 1200)}; }
+  .dot.d2 { animation-delay: ${phase(now - 200, 1200)}; } .dot.d3 { animation-delay: ${phase(now - 400, 1200)}; }
+  @keyframes dot { 0%, 60%, 100% { opacity: .2 } 30% { opacity: 1 } }
+  ${clawdStyle(AGU, now)}
+  ${Array.from({ length: count }, (_, i) => agentOffsetStyle(`s${i}`, now, i)).join(' ')}
+`
+
+const doing = (l: Loop) => {
+  if (l.status !== 'working') return `${l.status} · ${l.toolCount} tools`
+  const tools = [...new Set(l.running.map(r => r.tool))]
+
+  return tools.length === 0 ? 'thinking' : tools.join(', ')
+}
+
+const badge = (l: Loop, x: number, y: number) => {
+  if (l.status === 'done') {
+    return `<circle cx="${x}" cy="${y}" r="6.5" fill="#3fb950"/><path d="M${x - 2.8} ${y} l1.9 1.9 l3.7 -3.8" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
+  }
+  if (l.status === 'failed' || l.status === 'aborted') {
+    return `<circle cx="${x}" cy="${y}" r="6.5" fill="#f85149"/><path d="M${x - 2.2} ${y - 2.2} l4.4 4.4 M${x + 2.2} ${y - 2.2} l-4.4 4.4" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>`
+  }
+  return ''
+}
+
+const agentRow = (l: Loop, k: number, y0: number, W: number) => {
+  const isOn = l.status === 'working'
+  const sx = 10
+  const sy = y0 + (ROW_H - AGENT_H * AGU) / 2
+  const nameX = sx + AGENT_W * AGU + 12
+  const ty = y0 + ROW_H / 2 + 4.5
+  const typeText = cut(l.type, 18)
+  const typeX = W - 12 - typeText.length * CH
+  const room = Math.floor((typeX - 16 - nameX) / CH)
+  const name = cut(l.label, Math.max(6, Math.floor(room * 0.55)))
+  const actX = nameX + (name.length + 2) * CH
+  const act = cut(doing(l), Math.max(4, room - name.length - 2 - (isOn ? 3 : 0)))
+  const dotsX = actX + act.length * CH + 6
+  const dots = isOn ? [0, 1, 2].map(i => `<circle class="dot d${i + 1}" cx="${dotsX + i * 6}" cy="${ty - 4}" r="1.7"/>`).join('') : ''
+
+  return `
+    <rect class="card${isOn ? '' : ' off'}" x="0.5" y="${y0 + 0.5}" width="${W - 1}" height="${ROW_H - 1}" rx="8"/>
+    <g class="s${k}" transform="translate(${sx} ${sy})">${agentClawd(l.seat, l.status, AGU)}</g>
+    ${badge(l, sx + AGENT_W * AGU - 2, sy + 4)}
+    <text class="name" x="${nameX}" y="${ty}">${esc(name)}</text>
+    <text class="${isOn ? 'tools' : 'meta'}" x="${actX}" y="${ty}">${esc(act)}</text>${dots}
+    <text class="meta" x="${typeX}" y="${ty}">${esc(typeText)}</text>`
+}
+
+/** The cards under one Agent call: one row per agent it spawned (a workflow spawns several). */
+export const buildAgentCardSvg = (loops: Loop[], now: number): Drawn => {
+  const W = AGENT_CARD_W
+  const H = loops.length * ROW_H + (loops.length - 1) * ROW_GAP
+  const body = loops.map((l, i) => agentRow(l, i, i * (ROW_H + ROW_GAP), W)).join('')
+
+  return { source: svgDoc(W, H, cardStyle(now, loops.length), body), width: W, height: H }
 }

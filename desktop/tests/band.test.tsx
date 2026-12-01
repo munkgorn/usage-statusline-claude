@@ -44,3 +44,50 @@ test('band shows the limits on desktop only', async ($, on) => {
     await other.unmount()
   }
 })
+
+const toolUse = (id: string) =>
+  ({
+    plugin: 'agent-activity',
+    component: 'ToolUse',
+    requestId: id,
+    props: { tool_use_id: id, tool: 'Agent', input: {}, isRunning: true, isErrored: false, isInterrupted: false },
+  }) as const
+
+test('an Agent call draws a card per agent it spawned', async ($, on) => {
+  mock.clock(on)
+  on('agent.spawn', async () => ({ model: 'haiku', agentId: 'a1' }))
+  on('turn.start', async (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', async () => ({ text: '' }))
+  on('ui.render', async ($, e) => {
+    const { Box } = $.ui.resolve(e)
+
+    return <Box />
+  })
+
+  await $.agent.spawn({ prompt: 'look around', description: 'Review PR #412', subagentType: 'Explore', tool_use_id: 'tu1' } as never)
+  await $.turn.start({ text: 'look around', turnId: 't1', agentId: 'a1' })
+
+  const row = await $.ui.mount({ ...toolUse('tu1'), surface: 'desktop' })
+  const card = String((await row.find({ type: 'Svg' }))?.props.source)
+  expect(card).toContain('Review PR #412')
+  expect(card).toContain('Explore')
+  expect(card).toContain('thinking')
+  expect(card).toContain('class="dot')
+  await row.unmount()
+
+  // Another call's row and the terminal keep the app's own row.
+  const other = await $.ui.mount({ ...toolUse('tu2'), surface: 'desktop' })
+  expect(await other.find({ type: 'Svg' })).toBeUndefined()
+  await other.unmount()
+  const term = await $.ui.mount({ ...toolUse('tu1'), surface: 'terminal' })
+  expect(await term.find({ type: 'Svg' })).toBeUndefined()
+  await term.unmount()
+
+  await $.turn.complete({ answer: 'ok', durationMs: 5, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer' })
+  const done = await $.ui.mount({ ...toolUse('tu1'), surface: 'desktop' })
+  const finished = String((await done.find({ type: 'Svg' }))?.props.source)
+  expect(finished).toContain('done · 0 tools')
+  expect(finished).toContain('fill="#3fb950"')
+  expect(finished).not.toContain('class="dot')
+  await done.unmount()
+})

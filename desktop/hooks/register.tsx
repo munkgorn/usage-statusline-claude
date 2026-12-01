@@ -1,10 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
-import type { LimitWindow, Usage, Workspace } from '../types'
-import { CELL_W, LABEL_LEFT, LABEL_RIGHT, bandLabels, blankFor, buildBandSvg } from './svg'
+import type { LimitWindow, Loop, Usage, Workspace } from '../types'
+import { SEATS } from './clawd'
+import { CELL_W, LABEL_LEFT, LABEL_RIGHT, bandLabels, blankFor, buildAgentCardSvg, buildBandSvg } from './svg'
 
-const usage = atom({ plugin: 'agent-activity', key: 'usage' } as const, null)
+// Finished agents kept for their cards; an older Agent call's row falls back to the app's own.
+const KEEP_FINISHED = 40
+
+// The shape tag declines the pane-era loops an earlier version stored.
+const loops = atom({ plugin: 'agent-activity', key: 'loops' } as const, {}, { shape: 'loops-3' })
+const usage =atom({ plugin: 'agent-activity', key: 'usage' } as const, null)
 // Bumped once a minute so the reset countdowns redraw while nothing else moves.
 const tick = atom({ plugin: 'agent-activity', key: 'tick' } as const, 0)
 // The shape tag declines what an earlier version stored, which outlives a reload.
@@ -72,6 +78,26 @@ const refreshWorkspace = async ($: EngineInterface) => {
   await update($, workspace, () => ws)
 }
 
+// The next laptop color: one past the newest agent's, so agents side by side differ.
+const nextSeat = (all: Record<string, Loop>) => {
+  const newest = Object.values(all).sort((a, b) => b.order - a.order)[0]
+
+  return newest === undefined ? 0 : (newest.seat + 1) % SEATS
+}
+
+const patch = (all: Record<string, Loop>, id: string, fn: (one: Loop) => Loop) => {
+  const order = Math.max(-1, ...Object.values(all).map(l => l.order)) + 1
+  const one = all[id] ?? { id, label: id.slice(0, 8), type: 'agent', status: 'idle', running: [], toolCount: 0, order, seat: nextSeat(all) }
+  const next = { ...all, [id]: fn(one) }
+
+  const finished = Object.values(next)
+    .filter(l => l.status !== 'working' && l.status !== 'idle')
+    .sort((a, b) => b.order - a.order)
+  for (const old of finished.slice(KEEP_FINISHED)) delete next[old.id]
+
+  return next
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
@@ -79,8 +105,73 @@ export const register: Register = on => {
     await update($, usage, () => toUsage(now))
     await refreshWorkspace($)
     $.clock.every(60_000, () => void update($, tick, n => n + 1))
+    // 0.4.0–0.4.1 drew a status line; the app keeps a plugin's last one across a reload.
+    $.ui.status(undefined)
 
     return ran
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const ran = await next(e)
+    if (ran.agentId) {
+      const id = ran.agentId
+      await update($, loops, all =>
+        patch(all, id, one => ({
+          ...one,
+          toolUseId: e.tool_use_id || undefined,
+          label: e.description || one.label,
+          type: e.subagentType || one.type,
+          status: one.status === 'idle' ? 'working' : one.status,
+        })),
+      )
+    }
+
+    return ran
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      const id = e.agentId
+      await update($, loops, all => patch(all, id, one => ({ ...one, status: 'working' })))
+    }
+
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId === undefined) return next(e)
+    const id = e.agentId
+    const call = { id: e.tool_use_id, tool: e.tool }
+    await update($, loops, all =>
+      patch(all, id, one => ({ ...one, status: 'working', running: [...one.running, call], toolCount: one.toolCount + 1 })),
+    )
+    try {
+      return await next(e)
+    } finally {
+      await update($, loops, all => patch(all, id, one => ({ ...one, running: one.running.filter(r => r.id !== call.id) })))
+    }
+  })
+
+  // Every agent its Agent call spawned, as a card of rows under that call's row.
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (e.surface !== 'desktop') return next(e)
+    const mine = Object.values(await read($, loops))
+      .filter(l => l.toolUseId === e.props.tool_use_id)
+      .sort((a, b) => a.order - b.order)
+    if (mine.length === 0) return next(e)
+    const { Box, Svg } = $.ui.resolve(e)
+    const card = buildAgentCardSvg(mine, await $.clock.now())
+    const working = mine.filter(l => l.status === 'working').length
+    const alt = mine.map(l => `${l.label}: ${l.status}`).join(', ')
+
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Box marginTop={1}>
+          <Svg source={card.source} alt={working > 0 ? `${working} agents working. ${alt}` : alt} width={card.width} height={card.height} isInteractive />
+        </Box>
+      </Box>
+    )
   })
 
   on('session.measure', async ($, e, next) => {
@@ -90,7 +181,13 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) void refreshWorkspace($)
+    if (e.agentId === undefined) {
+      void refreshWorkspace($)
+      return next(e)
+    }
+    const id = e.agentId
+    const status = e.reason === 'aborted' ? 'aborted' : e.reason === 'answer' ? 'done' : 'failed'
+    await update($, loops, all => patch(all, id, one => ({ ...one, status, running: [] })))
 
     return next(e)
   })

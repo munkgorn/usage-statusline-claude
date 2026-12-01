@@ -1,3 +1,22 @@
+export type LoopStatus = 'working' | 'idle' | 'done' | 'failed' | 'aborted'
+
+export type RunningTool = { id: string; tool: string }
+
+/** One subagent's loop, keyed by its agentId. */
+export type Loop = {
+  id: string
+  /** The Agent tool call that spawned it, whose row draws its card; absent for the engine's own forks. */
+  toolUseId?: string
+  label: string
+  type: string
+  status: LoopStatus
+  running: RunningTool[]
+  toolCount: number
+  order: number
+  /** Which of the ten laptop colors this agent holds. */
+  seat: number
+}
+
 export type LimitWindow = { kind: string; percentUsed: number; resetsAt?: string }
 
 export type Usage = {
@@ -26,6 +45,7 @@ export type Workspace = {
 declare module 'claude-code' {
   interface PluginState {
     'agent-activity': {
+      loops: Shaped<Record<string, Loop>>
       usage: Usage | null
       tick: number
       workspace: Shaped<Workspace | null>

@@ -2,6 +2,6 @@
   "name": "usage-statusline-claude",
   "owner": { "name": "munkgorn" },
   "plugins": [
-    { "name": "agent-activity", "source": "./desktop", "description": "Claude desktop band above the prompt (pixel Claude, context grid, 5h / weekly limits, folder and branch)" }
+    { "name": "agent-activity", "source": "./desktop", "description": "Claude desktop band above the prompt (pixel Claude, context grid, 5h / weekly limits, folder and branch), and agent cards under Agent calls" }
   ]
 }
