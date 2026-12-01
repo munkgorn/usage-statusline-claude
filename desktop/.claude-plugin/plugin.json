@@ -1,1 +1,1 @@
-{ "name": "agent-activity", "version": "0.3.0", "description": "Desktop band above the prompt: a pixel Claude, context / 5h / weekly grid, folder and branch", "types": "./types/index.d.ts" }
+{ "name": "agent-activity", "version": "0.4.3", "description": "Desktop band above the prompt (pixel Claude, context / 5h / weekly grid, folder and branch), and agent cards under Agent calls", "types": "./types/index.d.ts" }
